@@ -7,6 +7,7 @@
 
 mod detect;
 
+use std::collections::HashMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
@@ -142,15 +143,35 @@ fn insert_fixed_args(fixed: &[&str], args: &[OsString]) -> Vec<OsString> {
     out
 }
 
-/// Whether nono can load the profile. If nono can't be started, say yes, so
-/// that the launch reports that error instead.
-fn profile_available(name: &str) -> bool {
-    Command::new("nono")
-        .args(["profile", "show", name, "--json"])
-        .stdout(Stdio::null())
+/// Every profile nono knows about, mapped to whether it loads. Profiles that
+/// fail to load are listed too, with an error.
+type Profiles = HashMap<String, bool>;
+
+/// All profiles, from one `nono profile list --json` call. `None` if nono can't
+/// be run or its output can't be read; the launch then reports the problem.
+fn list_profiles() -> Option<Profiles> {
+    let out = Command::new("nono")
+        .args(["profile", "list", "--json"])
         .stderr(Stdio::null())
-        .status()
-        .map_or(true, |s| s.success())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_profiles(&out.stdout)
+}
+
+fn parse_profiles(json: &[u8]) -> Option<Profiles> {
+    let list: Vec<serde_json::Value> = serde_json::from_slice(json).ok()?;
+    Some(
+        list.iter()
+            .filter_map(|p| {
+                let name = p.get("name")?.as_str()?.to_owned();
+                let loads = p.get("error").is_none_or(serde_json::Value::is_null);
+                Some((name, loads))
+            })
+            .collect(),
+    )
 }
 
 fn fallback_warning(prog: &str, missing: &str, fallback: &str) -> String {
@@ -163,17 +184,53 @@ fn fallback_warning(prog: &str, missing: &str, fallback: &str) -> String {
 
 /// The base profile: the override if set, which is never replaced so that a
 /// typo stays an error. Otherwise the default, or the tool's pack profile if
-/// the default isn't available.
-fn base_profile(prog: &str, tool: &str, base_var: &str, base_default: &str) -> String {
+/// the default is missing or doesn't load.
+fn base_profile(
+    prog: &str,
+    tool: &str,
+    base_var: &str,
+    base_default: &str,
+    profiles: Option<&Profiles>,
+) -> String {
     if let Some(base) = var(base_var) {
         return base;
     }
-    if profile_available(base_default) {
+    if profiles.is_none_or(|p| p.get(base_default) == Some(&true)) {
         return base_default.to_owned();
     }
     let fallback = format!("nolabs-ai/{tool}");
     eprintln!("{}", fallback_warning(prog, base_default, &fallback));
     fallback
+}
+
+/// Replace each detected built-in profile with the user's `<profile>-local`
+/// override if there is one. `rails` is a user profile rather than a built-in,
+/// so it has no override; if it's missing it is left out with a warning, since
+/// nono would refuse to start otherwise. A profile that exists but doesn't load
+/// is still used, so that nono reports why. Returns the profiles and the
+/// warnings.
+fn resolve_detected(
+    detected: Vec<String>,
+    exists: impl Fn(&str) -> bool,
+) -> (Vec<String>, Vec<String>) {
+    let mut profiles = Vec::new();
+    let mut warnings = Vec::new();
+    for p in detected {
+        if p == "rails" {
+            if exists(&p) {
+                profiles.push(p);
+            } else {
+                warnings.push(
+                    "Rails project detected, but there is no 'rails' profile; continuing without it."
+                        .to_owned(),
+                );
+            }
+            continue;
+        }
+        let local = format!("{p}-local");
+        profiles.push(if exists(&local) { local } else { p });
+    }
+    (profiles, warnings)
 }
 
 fn main() {
@@ -202,8 +259,13 @@ fn main() {
         exit(2);
     };
 
+    let detect = var("NONO_WRAPPER_NO_DETECT").is_none();
+    let profiles = (detect || var(base_var).is_none())
+        .then(list_profiles)
+        .flatten();
+
     let mut launch = Launch {
-        base: base_profile(&prog, &tool, base_var, base_default),
+        base: base_profile(&prog, &tool, base_var, base_default, profiles.as_ref()),
         allow_cwd: var("NONO_WRAPPER_NO_ALLOW_CWD").is_none(),
         dry_run: var("NONO_WRAPPER_DRY_RUN").is_some(),
         nono_args: words(var("NONO_WRAPPER_ARGS"))
@@ -213,13 +275,23 @@ fn main() {
         ..Default::default()
     };
 
-    if var("NONO_WRAPPER_NO_DETECT").is_none() {
+    if detect {
         let cwd = env::current_dir().unwrap_or_else(|e| {
             eprintln!("{prog}: cannot determine current directory: {e}");
             exit(1);
         });
         let mise = var("NONO_WRAPPER_NO_MISE").is_none() && detect::on_path("mise");
-        launch.extends = Project::discover(&cwd).detect(mise);
+        let detected = Project::discover(&cwd).detect(mise);
+        launch.extends = match &profiles {
+            Some(profiles) => {
+                let (resolved, warnings) = resolve_detected(detected, |p| profiles.contains_key(p));
+                for w in warnings {
+                    eprintln!("{prog}: {w}");
+                }
+                resolved
+            }
+            None => detected,
+        };
     }
     for p in words(var("NONO_WRAPPER_EXTENDS")) {
         add(&mut launch.extends, &p);
@@ -353,6 +425,45 @@ mod tests {
         let args = [inline];
         let leading = split_leading(&args).unwrap();
         assert_eq!(leading.nono_args[1], value);
+    }
+
+    #[test]
+    fn detected_profiles_use_local_overrides() {
+        let detected = vec!["rust-dev".into(), "rails".into(), "mise-dev".into()];
+        let (profiles, warnings) =
+            resolve_detected(detected, |p| ["rust-dev-local", "rails"].contains(&p));
+        assert_eq!(profiles, ["rust-dev-local", "rails", "mise-dev"]);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn parses_profile_list_including_broken_profiles() {
+        let json = br#"[
+            {"name": "rust-dev", "source": "built-in", "extends": ["default"]},
+            {"name": "claude-local", "source": "user", "extends": ["nolabs-ai/claude"]},
+            {"name": "go-dev-local", "source": "user", "error": "Profile parse error: Unterminated object"}
+        ]"#;
+        let profiles = parse_profiles(json).unwrap();
+        assert_eq!(profiles.len(), 3);
+        assert!(profiles["rust-dev"]);
+        assert!(profiles["claude-local"]);
+        assert!(!profiles["go-dev-local"]);
+        assert!(parse_profiles(b"not json").is_none());
+    }
+
+    #[test]
+    fn missing_rails_profile_is_left_out_with_a_warning() {
+        let detected = vec!["rails".into(), "node-dev".into()];
+        let (profiles, warnings) = resolve_detected(detected, |_| false);
+        assert_eq!(profiles, ["node-dev"]);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("'rails'"));
+    }
+
+    #[test]
+    fn rails_has_no_local_override() {
+        let (profiles, _) = resolve_detected(vec!["rails".into()], |p| p != "rails");
+        assert!(profiles.is_empty());
     }
 
     #[test]

@@ -89,6 +89,27 @@ subdirectory picks up both).
 | `Gemfile` + `bin/rails` or `config/application.rb`         | `rails` (user profile) |
 | any of the above, and `mise` is installed                  | `mise-dev`   |
 
+If a user profile named `<profile>-local` exists, it replaces the detected
+built-in profile, e.g. `rust-dev-local` instead of `rust-dev`. It should extend
+the built-in one:
+
+```json
+{
+  "extends": "rust-dev",
+  "meta": { "name": "rust-dev-local" },
+  "filesystem": { "read": ["/etc/passwd"] }
+}
+```
+
+`rails` is a user profile, not a built-in, so it has no override. In a Rails
+project without a `rails` profile, the wrapper warns and leaves it out.
+
+An override or `rails` profile that exists but fails to load is still used, so
+nono reports the error. The wrapper reads all profiles with one
+`nono profile list --json` call.
+
+Profiles passed with `--extends` or `NONO_WRAPPER_EXTENDS` are used as given.
+
 Add languages by editing the `DETECT` table in `src/detect.rs`.
 
 ## Environment
