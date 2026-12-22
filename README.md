@@ -85,6 +85,7 @@ subdirectory picks up both).
 | `pom.xml`, `build.gradle`, `build.gradle.kts`              | `java-dev`   |
 | `bun.lockb`, `bun.lock`                                    | `bun-dev`    |
 | `package.json` (without a bun lockfile)                    | `node-dev`   |
+| `mix.exs`                                                  | `elixir` (user profile) |
 | `mise.toml`, `.mise.toml`, `.tool-versions`                | `mise-dev`   |
 | `Gemfile` + `bin/rails` or `config/application.rb`         | `rails` (user profile) |
 | any of the above, and `mise` is installed                  | `mise-dev`   |
@@ -101,16 +102,18 @@ the built-in one:
 }
 ```
 
-`rails` is a user profile, not a built-in, so it has no override. In a Rails
-project without a `rails` profile, the wrapper warns and leaves it out.
+`rails` and `elixir` are user profiles, not built-ins, so they have no override.
+In a Rails or Elixir project without the matching profile, the wrapper warns and
+leaves it out.
 
-An override or `rails` profile that exists but fails to load is still used, so
+An override or user profile that exists but fails to load is still used, so
 nono reports the error. The wrapper reads all profiles with one
 `nono profile list --json` call.
 
 Profiles passed with `--extends` or `NONO_WRAPPER_EXTENDS` are used as given.
 
-Add languages by editing the `DETECT` table in `src/detect.rs`.
+Add languages by editing the `DETECT` table in `src/detect.rs`. If the profile
+isn't built into nono, also add it to `USER_PROFILES` in `src/main.rs`.
 
 ## Environment
 
