@@ -203,10 +203,13 @@ fn base_profile(
     fallback
 }
 
+/// Detected profiles that are user profiles rather than nono built-ins:
+/// (profile, project type for the warning if it's missing).
+const USER_PROFILES: &[(&str, &str)] = &[("rails", "Rails"), ("elixir", "Elixir")];
+
 /// Replace each detected built-in profile with the user's `<profile>-local`
-/// override if there is one. `rails` is a user profile rather than a built-in,
-/// so it has no override; if it's missing it is left out with a warning, since
-/// nono would refuse to start otherwise. A profile that exists but doesn't load
+/// override if there is one. `USER_PROFILES` have no override; if one is missing
+/// it is left out with a warning, since nono would refuse to start otherwise. A profile that exists but doesn't load
 /// is still used, so that nono reports why. Returns the profiles and the
 /// warnings.
 fn resolve_detected(
@@ -216,14 +219,13 @@ fn resolve_detected(
     let mut profiles = Vec::new();
     let mut warnings = Vec::new();
     for p in detected {
-        if p == "rails" {
+        if let Some((_, kind)) = USER_PROFILES.iter().find(|(name, _)| *name == p) {
             if exists(&p) {
                 profiles.push(p);
             } else {
-                warnings.push(
-                    "Rails project detected, but there is no 'rails' profile; continuing without it."
-                        .to_owned(),
-                );
+                warnings.push(format!(
+                    "{kind} project detected, but there is no '{p}' profile; continuing without it."
+                ));
             }
             continue;
         }
@@ -452,18 +454,25 @@ mod tests {
     }
 
     #[test]
-    fn missing_rails_profile_is_left_out_with_a_warning() {
-        let detected = vec!["rails".into(), "node-dev".into()];
-        let (profiles, warnings) = resolve_detected(detected, |_| false);
-        assert_eq!(profiles, ["node-dev"]);
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("'rails'"));
+    fn missing_user_profile_is_left_out_with_a_warning() {
+        for (name, kind) in USER_PROFILES {
+            let detected = vec![(*name).into(), "node-dev".into()];
+            let (profiles, warnings) = resolve_detected(detected, |_| false);
+            assert_eq!(profiles, ["node-dev"]);
+            assert_eq!(warnings.len(), 1);
+            assert!(warnings[0].starts_with(&format!("{kind} project")));
+            assert!(warnings[0].contains(&format!("'{name}'")));
+        }
     }
 
     #[test]
-    fn rails_has_no_local_override() {
-        let (profiles, _) = resolve_detected(vec!["rails".into()], |p| p != "rails");
-        assert!(profiles.is_empty());
+    fn user_profiles_have_no_local_override() {
+        for (name, _) in USER_PROFILES {
+            let (profiles, _) = resolve_detected(vec![(*name).into()], |_| true);
+            assert_eq!(profiles, [*name]);
+            let (profiles, _) = resolve_detected(vec![(*name).into()], |p| p != *name);
+            assert!(profiles.is_empty());
+        }
     }
 
     #[test]

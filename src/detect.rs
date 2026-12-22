@@ -17,6 +17,7 @@ const DETECT: &[(&str, &[&str])] = &[
     ),
     ("java-dev", &["pom.xml", "build.gradle", "build.gradle.kts"]),
     ("bun-dev", &["bun.lockb", "bun.lock"]),
+    ("elixir", &["mix.exs"]),
     ("mise-dev", &["mise.toml", ".mise.toml", ".tool-versions"]),
 ];
 
@@ -171,6 +172,7 @@ mod tests {
             detect(&["mise.toml", "go.mod"], true),
             ["go-dev", "mise-dev"]
         );
+        assert_eq!(detect(&["mix.exs"], true), ["elixir", "mise-dev"]);
     }
 
     #[test]
