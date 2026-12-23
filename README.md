@@ -9,7 +9,7 @@ project. All arguments are passed through to the tool.
 ```sh
 ./install.sh            # builds and installs into ~/bin (or: ./install.sh DEST)
 cd ~/projects/some-rust-crate
-nono-claude             # nono run --profile claude-local --extends rust-dev --extends mise-dev -- claude
+nono-claude             # nono run --profile claude-local --allow-cwd --extends rust-dev --extends mise-dev -- claude --settings ...
 ```
 
 These nono flags go to nono when they come first on the command line, as
@@ -42,6 +42,12 @@ or `nolabs-ai/codex`), which must be installed with `nono pull`. This may not wo
 pack profiles don't allow localhost, so once a language profile adds the
 `developer` allowlist, opencode's standalone server is likely to fail. A profile
 set through an override variable is never replaced.
+
+`nono-claude` always passes `--settings '{"sandbox":{"enabled":false}}'` to claude.
+Claude Code's built-in sandbox can't start inside nono, so with it enabled the
+first command of every session fails. Your settings files aren't changed. claude
+only uses the last `--settings` it gets, so if you pass your own, include
+`"sandbox": {"enabled": false}` in it.
 
 `nono-opencode` always passes `--standalone` to opencode. Otherwise opencode v2
 may run tools in a shared server outside the sandbox
