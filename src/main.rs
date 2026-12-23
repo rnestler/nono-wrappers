@@ -18,9 +18,17 @@ use std::process::{Command, Stdio, exit};
 use detect::{Project, add};
 
 /// Supported tools: (tool, base profile override variable, default base
-/// profile, arguments always passed to the tool, after its subcommand if any).
-const TOOLS: &[(&str, &str, &str, &[&str])] = &[
-    ("claude", "NONO_CLAUDE_PROFILE", "claude-local", &[]),
+/// profile, arguments always passed to the tool, where those go).
+const TOOLS: &[(&str, &str, &str, &[&str], Position)] = &[
+    // Claude Code's own sandbox can't start inside nono, so the first command
+    // of each session would fail. A later --settings replaces this one.
+    (
+        "claude",
+        "NONO_CLAUDE_PROFILE",
+        "claude-local",
+        &["--settings", r#"{"sandbox":{"enabled":false}}"#],
+        Position::Front,
+    ),
     // Without --standalone, opencode v2 may run tools in a shared server
     // outside the sandbox: https://github.com/nolabs-ai/nono-packs/issues/40
     (
@@ -28,10 +36,27 @@ const TOOLS: &[(&str, &str, &str, &[&str])] = &[
         "NONO_OPENCODE_PROFILE",
         "opencode-local",
         &["--standalone"],
+        Position::AfterSubcommand,
     ),
-    ("pi", "NONO_PI_PROFILE", "pi-local", &[]),
-    ("codex", "NONO_CODEX_PROFILE", "codex-local", &[]),
+    ("pi", "NONO_PI_PROFILE", "pi-local", &[], Position::Front),
+    (
+        "codex",
+        "NONO_CODEX_PROFILE",
+        "codex-local",
+        &[],
+        Position::Front,
+    ),
 ];
+
+/// Where a tool's fixed arguments go on its command line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Position {
+    /// Before everything else, for options that subcommands don't accept.
+    Front,
+    /// After a leading argument not starting with `-`, or at the front if there
+    /// is none.
+    AfterSubcommand,
+}
 
 /// Flags passed to nono when they lead the command line. Each takes one value.
 /// Long forms only, since `-r` and `-w` mean something else to claude.
@@ -130,12 +155,13 @@ fn split_leading(args: &[OsString]) -> Result<Leading<'_>, String> {
     })
 }
 
-/// Insert the tool's fixed arguments after its subcommand (a leading
-/// argument not starting with `-`), or at the front if there is none.
-fn insert_fixed_args(fixed: &[&str], args: &[OsString]) -> Vec<OsString> {
+/// Insert the tool's fixed arguments at `position`.
+fn insert_fixed_args(fixed: &[&str], position: Position, args: &[OsString]) -> Vec<OsString> {
     let at = usize::from(
-        args.first()
-            .is_some_and(|a| !a.as_encoded_bytes().starts_with(b"-")),
+        position == Position::AfterSubcommand
+            && args
+                .first()
+                .is_some_and(|a| !a.as_encoded_bytes().starts_with(b"-")),
     );
     let mut out = args[..at].to_vec();
     out.extend(fixed.iter().map(OsString::from));
@@ -259,7 +285,8 @@ fn main() {
             tool
         }
     };
-    let Some(&(_, base_var, base_default, fixed_args)) = TOOLS.iter().find(|(t, ..)| *t == tool)
+    let Some(&(_, base_var, base_default, fixed_args, position)) =
+        TOOLS.iter().find(|(t, ..)| *t == tool)
     else {
         eprintln!("{prog}: unknown tool '{tool}'");
         exit(2);
@@ -310,7 +337,7 @@ fn main() {
         add(&mut launch.extends, p);
     }
     launch.nono_args.extend(leading.nono_args);
-    let tool_args = insert_fixed_args(fixed_args, leading.tool_args);
+    let tool_args = insert_fixed_args(fixed_args, position, leading.tool_args);
 
     let nono_args = launch.args(&tool, &tool_args);
     if var("NONO_WRAPPER_QUIET").is_none() {
@@ -491,16 +518,38 @@ mod tests {
     #[test]
     fn fixed_args_after_subcommand() {
         let fixed = &["--standalone"];
-        assert_eq!(insert_fixed_args(fixed, &[]), os(&["--standalone"]));
+        let after = Position::AfterSubcommand;
+        assert_eq!(insert_fixed_args(fixed, after, &[]), os(&["--standalone"]));
         assert_eq!(
-            insert_fixed_args(fixed, &os(&["-c"])),
+            insert_fixed_args(fixed, after, &os(&["-c"])),
             os(&["--standalone", "-c"])
         );
         assert_eq!(
-            insert_fixed_args(fixed, &os(&["run", "hi"])),
+            insert_fixed_args(fixed, after, &os(&["run", "hi"])),
             os(&["run", "--standalone", "hi"])
         );
-        assert_eq!(insert_fixed_args(&[], &os(&["run"])), os(&["run"]));
+        assert_eq!(insert_fixed_args(&[], after, &os(&["run"])), os(&["run"]));
+    }
+
+    #[test]
+    fn fixed_args_at_front() {
+        assert_eq!(
+            insert_fixed_args(
+                &["--settings", "{}"],
+                Position::Front,
+                &os(&["mcp", "list"])
+            ),
+            os(&["--settings", "{}", "mcp", "list"])
+        );
+    }
+
+    #[test]
+    fn claude_sandbox_is_disabled() {
+        let (.., fixed, position) = TOOLS.iter().find(|(t, ..)| *t == "claude").unwrap();
+        assert_eq!(*position, Position::Front);
+        assert_eq!(fixed[0], "--settings");
+        let settings: serde_json::Value = serde_json::from_str(fixed[1]).unwrap();
+        assert_eq!(settings["sandbox"]["enabled"], false);
     }
 
     #[test]
