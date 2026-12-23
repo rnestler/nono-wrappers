@@ -18,6 +18,7 @@ const DETECT: &[(&str, &[&str])] = &[
     ("java-dev", &["pom.xml", "build.gradle", "build.gradle.kts"]),
     ("bun-dev", &["bun.lockb", "bun.lock"]),
     ("elixir", &["mix.exs"]),
+    ("makepkg", &["PKGBUILD"]),
     ("mise-dev", &["mise.toml", ".mise.toml", ".tool-versions"]),
 ];
 

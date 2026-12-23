@@ -205,7 +205,11 @@ fn base_profile(
 
 /// Detected profiles that are user profiles rather than nono built-ins:
 /// (profile, project type for the warning if it's missing).
-const USER_PROFILES: &[(&str, &str)] = &[("rails", "Rails"), ("elixir", "Elixir")];
+const USER_PROFILES: &[(&str, &str)] = &[
+    ("rails", "Rails"),
+    ("elixir", "Elixir"),
+    ("makepkg", "makepkg"),
+];
 
 /// Replace each detected built-in profile with the user's `<profile>-local`
 /// override if there is one. `USER_PROFILES` have no override; if one is missing
