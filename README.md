@@ -86,6 +86,7 @@ subdirectory picks up both).
 | `bun.lockb`, `bun.lock`                                    | `bun-dev`    |
 | `package.json` (without a bun lockfile)                    | `node-dev`   |
 | `mix.exs`                                                  | `elixir` (user profile) |
+| `PKGBUILD`                                                 | `makepkg` (user profile) |
 | `mise.toml`, `.mise.toml`, `.tool-versions`                | `mise-dev`   |
 | `Gemfile` + `bin/rails` or `config/application.rb`         | `rails` (user profile) |
 | any of the above, and `mise` is installed                  | `mise-dev`   |
@@ -102,9 +103,9 @@ the built-in one:
 }
 ```
 
-`rails` and `elixir` are user profiles, not built-ins, so they have no override.
-In a Rails or Elixir project without the matching profile, the wrapper warns and
-leaves it out.
+`rails`, `elixir` and `makepkg` are user profiles, not built-ins, so they have no
+override. If a project needs one that doesn't exist, the wrapper warns and leaves
+it out.
 
 An override or user profile that exists but fails to load is still used, so
 nono reports the error. The wrapper reads all profiles with one
